@@ -998,12 +998,15 @@ Value Search::Worker::search(
         if ((ttData.bound & (ttData.value >= beta ? BOUND_LOWER : BOUND_UPPER))
             && (cutNode == (ttData.value >= beta) || depth > 4))
         {
-            // If the ttMove is quiet, update move sorting heuristics on TT hit
+            // Update move sorting heuristics on TT hit
             if (ttData.move && ttData.value >= beta)
             {
-                // Bonus for a quiet ttMove that fails high
+                // Bonus for a ttMove that fails high
                 if (!ttCapture)
                     update_quiet_histories(pos, ss, *this, ttData.move, 142 * depth);
+                else
+                    capture_entry(captureHistory, pos, ttData.move, pos.threats_by(ALL_PIECES))
+                      << 100 * depth;
 
                 // Extra penalty for early quiet moves of the previous ply
                 if (prevSq != SQ_NONE && (ss - 1)->moveCount < 5 && !priorCapture)
