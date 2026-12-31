@@ -82,6 +82,33 @@ void syzygy_extend_pv(const OptionsMap&            options,
 
 using namespace Search;
 
+// Margins that are compared with evaluations, to be tuned for the current network
+int hindsightMargin = 166;
+int razorMult       = 339;
+int futMultBase     = 45;
+int nmpBase         = 368;
+int nmpNearMiss     = 57;
+int captFutBase     = 234;
+int quietFutMult    = 112;
+int quietFutBase    = 152;
+int qsFutBase       = 316;
+int nmpEvalDiv      = 261;  // a divisor, must stay above 0
+int probCutMargin   = 242;  // must stay above 66, see the assert in Step 12
+
+TUNE(hindsightMargin,
+     razorMult,
+     futMultBase,
+     nmpBase,
+     nmpNearMiss,
+     captFutBase,
+     quietFutMult,
+     quietFutBase,
+     qsFutBase,
+     SetRange(130, 522),
+     nmpEvalDiv,
+     SetRange(80, 484),
+     probCutMargin);
+
 namespace {
 
 constexpr u64 NODES_LIMIT_OUTPUT = 10'000'000;
@@ -970,7 +997,7 @@ Value Search::Worker::search(
     // Hindsight adjustment of reductions based on static evaluation difference
     if (priorReduction >= 3 && !opponentWorsening)
         depth++;
-    if (priorReduction >= 2 && depth >= 2 && staticEvalDiff > 166)
+    if (priorReduction >= 2 && depth >= 2 && staticEvalDiff > hindsightMargin)
         depth--;
 
     // A reduced move whose static eval gain beats that of every reduced
@@ -1096,7 +1123,7 @@ Value Search::Worker::search(
 
     // Step 8. Razoring
     // If eval is really low, skip search entirely and return the qsearch value
-    if (allNode && eval < alpha - 339 * depth && !seekMate)
+    if (allNode && eval < alpha - razorMult * depth && !seekMate)
         return qsearch<NonPV>(pos, ss, alpha, beta);
 
     // Step 9. Futility pruning: child node
@@ -1104,7 +1131,7 @@ Value Search::Worker::search(
     if (!ss->ttPv && depth < (seekMate ? 6 : 19) && eval >= beta && (!ttData.move || ttCapture)
         && !is_loss(beta) && !is_win(eval))
     {
-        Value futilityMult = std::min(45 + depth * 4, 87);
+        Value futilityMult = std::min(futMultBase + depth * 4, 87);
         futilityMult -= 20 * !ss->ttHit;
 
         Value futilityMargin = futilityMult * depth
@@ -1117,14 +1144,14 @@ Value Search::Worker::search(
 
     // Step 10. Null move search with verification search
     if (cutNode
-        && ss->staticEval + 50 * ss->priorNMPFailHigh >= beta - 14 * depth - 46 * improving + 368
+        && ss->staticEval + 50 * ss->priorNMPFailHigh >= beta - 14 * depth - 46 * improving + nmpBase
         && !excludedMove && pos.non_pawn_material(us) && ss->ply >= nmpMinPly && beta >= -2028)
     {
         assert((ss - 1)->currentMove != Move::null());
 
         // Null move dynamic reduction based on depth
         // Odd threads reduce one ply less
-        Depth R = 7 + depth / 3 + std::clamp((ss->staticEval - beta) / 261, 0, ss->ply / 2)
+        Depth R = 7 + depth / 3 + std::clamp((ss->staticEval - beta) / nmpEvalDiv, 0, ss->ply / 2)
                 - int(threadIdx & 1);
         R -= seekMate * R / 2;
         do_null_move(pos, ss);
@@ -1161,7 +1188,7 @@ Value Search::Worker::search(
         }
         // If the null move search only just failed low, a real move is likely
         // to hold beta, so search the rest of the node one ply shallower.
-        else if (nullValue >= beta - 57 && depth >= 2)
+        else if (nullValue >= beta - nmpNearMiss && depth >= 2)
             depth--;
     }
 
@@ -1176,7 +1203,7 @@ Value Search::Worker::search(
     // Step 12. ProbCut
     // If we have a good enough capture (or queen promotion) and a reduced search
     // returns a value much above beta, we can (almost) safely prune the previous move.
-    probCutBeta = beta + 242 - 66 * improving;
+    probCutBeta = beta + probCutMargin - 66 * improving;
     if (depth >= 3 && beta != VALUE_INFINITE && !is_decisive(beta)
         && !(is_valid(ttData.value) && ttData.value < probCutBeta))
     {
@@ -1300,7 +1327,7 @@ moves_loop:  // When in check, search starts here
                 // Futility pruning for captures
                 if (!givesCheck && lmrDepth < 8)
                 {
-                    Value futilityValue = ss->staticEval + 234 + 238 * lmrDepth
+                    Value futilityValue = ss->staticEval + captFutBase + 238 * lmrDepth
                                         + PieceValue[capturedPiece] + 117 * captHist / 1024;
 
                     if (futilityValue <= alpha)
@@ -1331,7 +1358,8 @@ moves_loop:  // When in check, search starts here
                 lmrDepth += lmr_history(history, depth);
 
                 Value futilityValue =
-                  ss->staticEval + 112 * lmrDepth + 86 * (ss->staticEval > alpha) + 152;
+                  ss->staticEval + quietFutMult * lmrDepth + 86 * (ss->staticEval > alpha)
+                  + quietFutBase;
 
                 // Futility pruning: parent node
                 // (*Scaler): Generally, more frequent futility pruning scales well
@@ -1827,7 +1855,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
         if (bestValue > alpha)
             alpha = bestValue;
 
-        futilityBase = ss->staticEval + 316;
+        futilityBase = ss->staticEval + qsFutBase;
     }
 
     const PieceToHistory* contHist[] = {(ss - 1)->continuationHistory};
