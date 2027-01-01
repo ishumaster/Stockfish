@@ -1148,6 +1148,11 @@ Value Search::Worker::search(
         // Do not return unproven mate or TB scores
         if (nullValue >= beta && !is_win(nullValue))
         {
+            // The null move value is a lower bound, so the static eval was too low
+            if (nullValue > ss->staticEval)
+                update_correction_history(
+                  pos, ss, *this, std::min((nullValue - ss->staticEval) * 400 / 1024, 180));
+
             if (nmpMinPly || depth < 16)
             {
                 ++ss->priorNMPFailHigh;
